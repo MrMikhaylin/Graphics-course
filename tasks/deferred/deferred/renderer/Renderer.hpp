@@ -5,6 +5,7 @@
 #include "scene/Camera.hpp"
 #include "wsi/OsWindow.hpp"
 #include "wsi/OsWindowingManager.hpp"
+#include "Skybox.hpp"
 
 namespace landscape
 {

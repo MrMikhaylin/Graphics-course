@@ -25,6 +25,7 @@
 #include "gui/ImGuiRenderer.hpp"
 #include "Terrain.hpp"
 #include "TerrainData.hpp"
+#include "Skybox.hpp"
 
 namespace landscape
 {
@@ -121,6 +122,7 @@ struct Renderer::Impl
         .name = "terrain_material_sampler",
         .maxLod = VK_LOD_CLAMP_NONE,
       }}
+    , skybox{}
     , uniformBuffer{graphicsContext.get().createBuffer(etna::Buffer::CreateInfo{
         .size = sizeof(ShaderParams),
         .bufferUsage =
@@ -752,6 +754,20 @@ struct Renderer::Impl
       ImGui::SliderFloat("Fog variation", &settings.fogPatchiness, 0.0f, 1.0f);
       ImGui::ColorEdit3("Fog color", &settings.fogColor.x);
     }
+    if (ImGui::CollapsingHeader("Skybox"))
+    {
+      ImGui::SliderFloat("Sun azimuth", &skySettings.sunAzimuth, 0.0f, 360.0f);
+      ImGui::SliderFloat("Sun elevation", &skySettings.sunElevation, -90.0f, 90.0f);
+      ImGui::SliderFloat("Sun intensity", &skySettings.sunIntensity, 0.0f, 10.0f);
+      ImGui::ColorEdit3("Sun color", &skySettings.sunColor.x);
+      ImGui::SliderFloat("Cloud coverage", &skySettings.coverage, 0.0f, 1.0f);
+      ImGui::SliderFloat("Cloud density", &skySettings.density, 0.0f, 1.0f);
+      ImGui::SliderFloat("Cloud scale", &skySettings.scale, 0.001f, 0.1f);
+      ImGui::SliderFloat("Cloud bottom", &skySettings.cloudBottom, 0.0f, 500.0f);
+      ImGui::SliderFloat("Cloud top", &skySettings.cloudTop, 0.0f, 1000.0f);
+      ImGui::SliderInt("View steps", &skySettings.viewSteps, 1, 64);
+      ImGui::SliderInt("Shadow steps", &skySettings.shadowSteps, 1, 16);
+    }
     ImGui::End();
   }
 
@@ -860,6 +876,9 @@ struct Renderer::Impl
       vk::PipelineStageFlagBits2::eVertexShader | vk::PipelineStageFlagBits2::eFragmentShader,
       vk::AccessFlagBits2::eUniformRead);
 
+    // Bake skybox if settings changed
+    skybox.bake(command, skySettings);
+
     const auto program = etna::get_shader_program(PROGRAM_NAME);
     const etna::Image::ViewParams arrayView{.type = vk::ImageViewType::e2DArray};
     const auto descriptors = etna::create_descriptor_set(
@@ -944,7 +963,12 @@ struct Renderer::Impl
       });
     const auto skyProgram = etna::get_shader_program(SKY_PROGRAM_NAME);
     const auto skyDescriptors = etna::create_descriptor_set(
-      skyProgram.getDescriptorLayoutId(0), command, {etna::Binding{0, uniformBuffer.genBinding()}});
+      skyProgram.getDescriptorLayoutId(0),
+      command,
+      {
+        etna::Binding{0, uniformBuffer.genBinding()},
+        etna::Binding{1, skybox.binding()},
+      });
     const auto grassProgram = etna::get_shader_program(GRASS_PROGRAM_NAME);
     const auto grassDescriptors = etna::create_descriptor_set(
       grassProgram.getDescriptorLayoutId(0),
@@ -1116,6 +1140,7 @@ struct Renderer::Impl
   etna::Sampler heightSampler;
   etna::Sampler screenSampler;
   etna::Sampler materialSampler;
+  Skybox skybox;
   etna::Buffer uniformBuffer;
   etna::Buffer vertexBuffer;
   etna::Buffer indexBuffer;
@@ -1143,6 +1168,7 @@ struct Renderer::Impl
   std::unique_ptr<ImGuiRenderer> gui;
   Settings settings;
   NoiseSettings noiseDraft;
+  SkySettings skySettings;
   std::vector<float> heightValues;
   glm::uvec2 renderSize;
   glm::uvec2 windowSize;

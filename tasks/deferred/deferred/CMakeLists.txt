@@ -8,6 +8,7 @@ add_executable(deferred
   renderer/App.cpp
   renderer/Renderer.cpp
   renderer/TerrainData.cpp
+  renderer/Skybox.cpp
 )
 
 target_link_libraries(deferred PRIVATE glfw etna glm::glm wsi gui tinygltf)
@@ -28,6 +29,8 @@ target_add_shaders(deferred
   renderer/shaders/grass.frag
   renderer/shaders/water.vert
   renderer/shaders/water.frag
+  renderer/shaders/cloud_bake.comp
+  renderer/shaders/sky_bake.comp
 )
 
 target_compile_definitions(deferred PRIVATE
