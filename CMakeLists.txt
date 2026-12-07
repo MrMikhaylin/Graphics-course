@@ -2,6 +2,10 @@ cmake_minimum_required(VERSION 3.30)
 
 project(graphics_course CXX)
 
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+  add_compile_options(-Wno-error=maybe-uninitialized)
+endif()
+
 # Prevent the user from polluting the root directory with build files
 if(PROJECT_SOURCE_DIR STREQUAL PROJECT_BINARY_DIR)
   message(
