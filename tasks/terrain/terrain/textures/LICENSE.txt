@@ -1,0 +1,31 @@
+Textures licensed under CC0 1.0.
+https://creativecommons.org/publicdomain/zero/1.0/
+
+Poly Haven:
+https://polyhaven.com/license
+sand: https://polyhaven.com/a/sand_02
+
+ambientCG:
+https://docs.ambientcg.com/license/
+grass: https://ambientcg.com/view?id=Grass004
+rock: https://ambientcg.com/view?id=Rock035
+snow: https://ambientcg.com/view?id=Snow001
+
+Original 1K JPG files:
+grass_albedo.jpg: Grass004_1K-JPG_Color.jpg
+grass_height.jpg: Grass004_1K-JPG_Displacement.jpg
+grass_roughness.jpg: Grass004_1K-JPG_Roughness.jpg
+rock_albedo.jpg: Rock035_1K-JPG_Color.jpg
+rock_height.jpg: Rock035_1K-JPG_Displacement.jpg
+rock_roughness.jpg: Rock035_1K-JPG_Roughness.jpg
+sand_albedo.jpg: https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/sand_02/sand_02_diff_1k.jpg
+sand_height.jpg: https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/sand_02/sand_02_disp_1k.jpg
+sand_roughness.jpg: https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/sand_02/sand_02_rough_1k.jpg
+snow_albedo.jpg: Snow001_1K-JPG_Color.jpg
+snow_height.jpg: Snow001_1K-JPG_Displacement.jpg
+snow_roughness.jpg: Snow001_1K-JPG_Roughness.jpg
+
+ambientCG archives:
+https://ambientcg.com/get?file=Grass004_1K-JPG.zip
+https://ambientcg.com/get?file=Rock035_1K-JPG.zip
+https://ambientcg.com/get?file=Snow001_1K-JPG.zip
