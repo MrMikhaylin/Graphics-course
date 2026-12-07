@@ -26,6 +26,7 @@
 #include "Terrain.hpp"
 #include "TerrainData.hpp"
 #include "Skybox.hpp"
+#include "PostProcess.hpp"
 
 namespace landscape
 {
@@ -123,6 +124,7 @@ struct Renderer::Impl
         .maxLod = VK_LOD_CLAMP_NONE,
       }}
     , skybox{}
+    , postProcess{transferHelper, *oneShotCommands}
     , uniformBuffer{graphicsContext.get().createBuffer(etna::Buffer::CreateInfo{
         .size = sizeof(ShaderParams),
         .bufferUsage =
@@ -138,6 +140,8 @@ struct Renderer::Impl
   {
     windowSize = window.getResolution();
     renderSize = createSwapchain(windowSize);
+    postProcess.setOutputFormat(swapchain->getCurrentFormat());
+    postProcess.resize(vk::Extent2D{renderSize.x, renderSize.y});
     createDepthBuffer();
     createGbuffer();
     createMesh();
@@ -243,6 +247,7 @@ struct Renderer::Impl
 
   void recreateSwapchain(glm::uvec2 size)
   {
+    postProcess.resize(vk::Extent2D{renderSize.x, renderSize.y});
     graphicsContext.waitIdle();
     const auto oldFormat = swapchain->getCurrentFormat();
     renderSize = createSwapchain(size);
@@ -768,6 +773,13 @@ struct Renderer::Impl
       ImGui::SliderInt("View steps", &skySettings.viewSteps, 1, 64);
       ImGui::SliderInt("Shadow steps", &skySettings.shadowSteps, 1, 16);
     }
+    if (ImGui::CollapsingHeader("Post-processing", ImGuiTreeNodeFlags_DefaultOpen))
+    {
+      ImGui::Checkbox("Tone mapping", &postSettings.toneMapping);
+      ImGui::Checkbox("Color grading", &postSettings.colorGrade);
+      ImGui::Checkbox("Shared memory", &postSettings.sharedMemory);
+      ImGui::SliderFloat("Exposure bias", &postSettings.exposureBias, -5.0f, 5.0f);
+    }
     ImGui::End();
   }
 
@@ -1099,7 +1111,7 @@ struct Renderer::Impl
       const etna::RenderTargetState finalTargets{
         command,
         rect,
-        {{.image = backbuffer, .view = backbuffer_view}},
+        {{.image = postProcess.hdrImage(), .view = postProcess.hdrView()}},
         {},
       };
       bindProgram(skyPipeline, skyDescriptors.getVkSet());
@@ -1111,7 +1123,7 @@ struct Renderer::Impl
       const etna::RenderTargetState forwardTargets{
         command,
         rect,
-        {{.image = backbuffer, .view = backbuffer_view, .loadOp = vk::AttachmentLoadOp::eLoad}},
+        {{.image = postProcess.hdrImage(), .view = postProcess.hdrView(), .loadOp = vk::AttachmentLoadOp::eLoad}},
         {.image = depth.get(), .view = depth.getView({}), .loadOp = vk::AttachmentLoadOp::eLoad},
       };
       bindProgram(waterPipeline, waterDescriptors.getVkSet());
@@ -1119,6 +1131,8 @@ struct Renderer::Impl
       bindProgram(grassPipeline, grassDescriptors.getVkSet());
       command.draw(GRASS_VERTICES, GRASS_INSTANCES, 0, 0);
     }
+    postProcess.analyze(command, postSettings, static_cast<float>(1.0f / 60.0f));
+    postProcess.draw(command, backbuffer, backbuffer_view, postSettings);
     gui->render(command, rect, backbuffer, backbuffer_view, ImGui::GetDrawData());
     etna::set_state(
       command,
@@ -1141,6 +1155,8 @@ struct Renderer::Impl
   etna::Sampler screenSampler;
   etna::Sampler materialSampler;
   Skybox skybox;
+  PostProcess postProcess;
+  PostSettings postSettings;
   etna::Buffer uniformBuffer;
   etna::Buffer vertexBuffer;
   etna::Buffer indexBuffer;
