@@ -1,42 +1,29 @@
 #pragma once
 
-#include <filesystem>
-#include <etna/GlobalContext.hpp>
-#include <etna/PerFrameCmdMgr.hpp>
-#include <glm/glm.hpp>
-#include <function2/function2.hpp>
+#include <memory>
 
-#include "wsi/Keyboard.hpp"
+#include "scene/Camera.hpp"
+#include "wsi/OsWindow.hpp"
+#include "wsi/OsWindowingManager.hpp"
 
-#include "FramePacket.hpp"
-#include "WorldRenderer.hpp"
-
-
-using ResolutionProvider = fu2::unique_function<glm::uvec2() const>;
+namespace landscape
+{
 
 class Renderer
 {
 public:
-  explicit Renderer(glm::uvec2 resolution);
+  Renderer(OsWindowingManager& windowing, OsWindow& window);
   ~Renderer();
 
-  void initVulkan(std::span<const char*> instance_extensions);
-  void initFrameDelivery(vk::UniqueSurfaceKHR surface, ResolutionProvider res_provider);
-  void recreateSwapchain(glm::uvec2 res);
-  void loadScene(std::filesystem::path path);
+  Renderer(const Renderer&) = delete;
+  Renderer& operator=(const Renderer&) = delete;
 
-  void debugInput(const Keyboard& kb);
-  void update(const FramePacket& packet);
-  void drawFrame();
+  void draw(const Camera& camera, float time);
 
 private:
-  ResolutionProvider resolutionProvider;
+  struct Impl;
 
-  std::unique_ptr<etna::Window> window;
-  std::unique_ptr<etna::PerFrameCmdMgr> commandManager;
-
-  glm::uvec2 resolution;
-  bool useVsync = true;
-
-  std::unique_ptr<WorldRenderer> worldRenderer;
+  std::unique_ptr<Impl> impl;
 };
+
+} // namespace landscape

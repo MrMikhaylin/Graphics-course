@@ -1,33 +1,36 @@
 #pragma once
 
-#include "wsi/OsWindowingManager.hpp"
+#include <memory>
+
 #include "scene/Camera.hpp"
+#include "wsi/OsWindowingManager.hpp"
 
-#include "Renderer.hpp"
+class OsWindow;
 
+namespace landscape
+{
+
+class Renderer;
 
 class App
 {
 public:
   App();
+  ~App();
 
   void run();
 
 private:
   void processInput(float dt);
   void drawFrame();
+  void resetCamera();
 
-  void moveCam(Camera& cam, const Keyboard& kb, float dt);
-  void rotateCam(Camera& cam, const Mouse& ms, float dt);
-
-private:
   OsWindowingManager windowing;
-  std::unique_ptr<OsWindow> mainWindow;
-
-  float camMoveSpeed = 1;
-  float camRotateSpeed = 0.1f;
-  float zoomSensitivity = 2.0f;
-  Camera mainCam;
-
+  std::unique_ptr<OsWindow> window;
   std::unique_ptr<Renderer> renderer;
+  Camera camera;
+  float yaw{};
+  float pitch{};
 };
+
+} // namespace landscape

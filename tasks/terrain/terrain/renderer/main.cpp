@@ -1,10 +1,20 @@
 #include "App.hpp"
 
+#include <cstdlib>
+#include <exception>
+#include <iostream>
+
 int main()
 {
+  try
   {
-    App app;
+    landscape::App app;
     app.run();
+    return EXIT_SUCCESS;
   }
-  return 0;
+  catch (const std::exception& error)
+  {
+    std::cerr << error.what() << '\n';
+    return EXIT_FAILURE;
+  }
 }
