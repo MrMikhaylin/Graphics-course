@@ -54,6 +54,7 @@ struct Settings
 struct alignas(16) ShaderParams
 {
   glm::mat4 viewProjection;
+  glm::mat4 lightViewProjection;
   glm::vec4 cameraWorldSize;
   glm::vec4 terrainParams;
   glm::vec4 materialHeights;
@@ -64,8 +65,9 @@ struct alignas(16) ShaderParams
   glm::mat4 inverseViewProjection;
   glm::vec4 renderParams;
   glm::vec4 deferredParams;
+  glm::vec4 shadowParams;
 };
 
-static_assert(sizeof(ShaderParams) == 272);
+static_assert(sizeof(ShaderParams) == 352);
 
 } // namespace landscape

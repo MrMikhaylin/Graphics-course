@@ -10,6 +10,8 @@ layout(set = 0, binding = 1) uniform sampler2D gAlbedo;
 layout(set = 0, binding = 2) uniform sampler2D gNormal;
 layout(set = 0, binding = 3) uniform sampler2D gMaterial;
 layout(set = 0, binding = 4) uniform sampler2D gDepth;
+layout(set = 0, binding = 5) uniform sampler2DShadow shadowMap;
+layout(set = 0, binding = 6) uniform sampler2D shadowMoments;
 
 layout(location = 0) in vec2 clipPosition;
 layout(location = 0) out vec4 fragColor;
@@ -33,6 +35,40 @@ float geometrySchlick(float nDotDirection, float roughness)
 vec3 safeNormalize(vec3 value)
 {
     return value * inversesqrt(max(dot(value, value), 0.00000001));
+}
+
+float computeShadow(vec3 worldPos, vec3 normal)
+{
+    if (params.deferredParams.w < 0.5) return 1.0;
+    vec4 lightSpacePos = params.lightViewProjection * vec4(worldPos, 1.0);
+    vec3 projCoords = lightSpacePos.xyz / lightSpacePos.w * 0.5 + 0.5;
+    if (projCoords.z > 1.0 || any(lessThan(projCoords.xy, vec2(0.0))) ||
+        any(greaterThan(projCoords.xy, vec2(1.0))))
+        return 1.0;
+    float bias = params.shadowParams.x *
+        (1.0 - dot(normal, normalize(params.sunDirectionIntensity.xyz))) * 0.01 +
+        params.shadowParams.x;
+    if (params.deferredParams.w < 1.5)
+    {
+        return texture(shadowMap, vec3(projCoords.xy, projCoords.z - bias));
+    }
+    else if (params.deferredParams.w < 2.5)
+    {
+        float shadow = 0.0;
+        vec2 texelSize = vec2(params.shadowParams.y);
+        for (int x = -2; x <= 2; ++x)
+            for (int y = -2; y <= 2; ++y)
+                shadow += texture(shadowMap, vec3(projCoords.xy + vec2(x, y) * texelSize, projCoords.z - bias));
+        return shadow / 25.0;
+    }
+    else
+    {
+        vec2 moments = texture(shadowMoments, projCoords.xy).rg;
+        float depth = projCoords.z - bias;
+        if (depth <= moments.x) return 1.0;
+        float variance = moments.y - moments.x * moments.x;
+        return variance / (variance + (depth - moments.x) * (depth - moments.x));
+    }
 }
 
 void main()
@@ -71,7 +107,8 @@ void main()
     vec3 radiance = params.sunColorAmbient.rgb * params.sunDirectionIntensity.w;
     vec3 ambient = albedo.rgb * vec3(0.72, 0.8, 0.9) * params.sunColorAmbient.w *
         ambientOcclusion * (0.75 + 0.25 * max(normal.y, 0.0));
-    vec3 color = ambient + (diffuse + specular) * radiance * nDotL;
+    float shadow = computeShadow(worldPosition, normal);
+    vec3 color = ambient + (diffuse + specular) * radiance * nDotL * shadow;
     vec3 cameraToSurface = worldPosition - params.cameraWorldSize.xyz;
     float distanceToSurface = length(cameraToSurface);
     color = applyAtmosphere(color, cameraToSurface / max(distanceToSurface, 0.0001),

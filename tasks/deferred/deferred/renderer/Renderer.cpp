@@ -27,6 +27,7 @@
 #include "TerrainData.hpp"
 #include "Skybox.hpp"
 #include "PostProcess.hpp"
+#include "ShadowMap.hpp"
 
 namespace landscape
 {
@@ -42,6 +43,8 @@ constexpr const char DECAL_PROGRAM_NAME[] = "terrain_decal";
 constexpr const char SKY_PROGRAM_NAME[] = "terrain_sky";
 constexpr const char GRASS_PROGRAM_NAME[] = "terrain_grass";
 constexpr const char WATER_PROGRAM_NAME[] = "terrain_water";
+constexpr const char SHADOW_TERRAIN_PROGRAM_NAME[] = "terrain_shadow";
+constexpr const char SHADOW_ROCK_PROGRAM_NAME[] = "rock_shadow";
 constexpr std::uint32_t GRASS_VERTICES = 24;
 constexpr std::uint32_t GRASS_INSTANCES = 97 * 97 * 8;
 constexpr std::uint32_t ROCK_VERTICES = 20 * 4 * 3;
@@ -125,6 +128,7 @@ struct Renderer::Impl
       }}
     , skybox{}
     , postProcess{transferHelper, *oneShotCommands}
+    , shadowMap{}
     , uniformBuffer{graphicsContext.get().createBuffer(etna::Buffer::CreateInfo{
         .size = sizeof(ShaderParams),
         .bufferUsage =
@@ -175,6 +179,12 @@ struct Renderer::Impl
       GRASS_PROGRAM_NAME, {shaderDirectory / "grass.vert.spv", shaderDirectory / "grass.frag.spv"});
     etna::create_program(
       WATER_PROGRAM_NAME, {shaderDirectory / "water.vert.spv", shaderDirectory / "water.frag.spv"});
+    etna::create_program(
+      SHADOW_TERRAIN_PROGRAM_NAME,
+      {shaderDirectory / "terrain_shadow.vert.spv", shaderDirectory / "depth.frag.spv"});
+    etna::create_program(
+      SHADOW_ROCK_PROGRAM_NAME,
+      {shaderDirectory / "rock_shadow.vert.spv", shaderDirectory / "depth.frag.spv"});
     const auto queueFamilies = graphicsContext.get().getPhysicalDevice().getQueueFamilyProperties();
     timestampValidBits =
       queueFamilies[graphicsContext.get().getQueueFamilyIdx()].timestampValidBits;
@@ -396,8 +406,7 @@ struct Renderer::Impl
     generateMaterialMips(image);
     return image;
   }
-
-  etna::Image loadDecalImage(const char* filename, vk::Format format)
+    etna::Image loadDecalImage(const char* filename, vk::Format format)
   {
     const auto path = std::filesystem::path{TERRAIN_ASSETS_ROOT} / filename;
     int width;
@@ -527,7 +536,6 @@ struct Renderer::Impl
       extent = nextExtent;
     }
 
-    // Restore the whole-image layout tracked by Etna after the temporary blit operations.
     barrier.srcAccessMask =
       vk::AccessFlagBits2::eTransferRead | vk::AccessFlagBits2::eTransferWrite;
     barrier.dstStageMask = vk::PipelineStageFlagBits2::eFragmentShader;
@@ -569,6 +577,20 @@ struct Renderer::Impl
       ROCK_DEPTH_PROGRAM_NAME,
       etna::GraphicsPipeline::CreateInfo{
         .fragmentShaderOutput = {.depthAttachmentFormat = DEPTH_FORMAT},
+      });
+
+    terrainShadowPipeline = {};
+    terrainShadowPipeline = manager.createGraphicsPipeline(
+      SHADOW_TERRAIN_PROGRAM_NAME,
+      etna::GraphicsPipeline::CreateInfo{
+        .vertexShaderInput = terrainInput,
+        .fragmentShaderOutput = {.depthAttachmentFormat = ShadowMap::DEPTH_FORMAT},
+      });
+    rockShadowPipeline = {};
+    rockShadowPipeline = manager.createGraphicsPipeline(
+      SHADOW_ROCK_PROGRAM_NAME,
+      etna::GraphicsPipeline::CreateInfo{
+        .fragmentShaderOutput = {.depthAttachmentFormat = ShadowMap::DEPTH_FORMAT},
       });
 
     etna::GraphicsPipeline::CreateInfo gbufferInfo;
@@ -780,6 +802,13 @@ struct Renderer::Impl
       ImGui::Checkbox("Shared memory", &postSettings.sharedMemory);
       ImGui::SliderFloat("Exposure bias", &postSettings.exposureBias, -5.0f, 5.0f);
     }
+    if (ImGui::CollapsingHeader("Shadows", ImGuiTreeNodeFlags_DefaultOpen))
+    {
+      int filter = static_cast<int>(shadowFilter);
+      ImGui::Combo("Filter", &filter, "Off\0Hard\0PCF\0Variance\0");
+      shadowFilter = static_cast<ShadowFilter>(filter);
+      ImGui::SliderFloat("Bias", &shadowBias, 0.0001f, 0.01f, "%.5f");
+    }
     ImGui::End();
   }
 
@@ -797,8 +826,11 @@ struct Renderer::Impl
       format == vk::Format::eB8G8R8A8Srgb || format == vk::Format::eR8G8B8A8Srgb;
     const auto viewProjection =
       camera.projTm(static_cast<float>(renderSize.x) / renderSize.y) * camera.viewTm();
+    const auto lightViewProjection =
+      sun_view_projection(sunDirection, settings.worldSize, settings.heightScale);
     return ShaderParams{
       .viewProjection = viewProjection,
+      .lightViewProjection = lightViewProjection,
       .cameraWorldSize = glm::vec4{camera.position, settings.worldSize},
       .terrainParams =
         {settings.heightScale, settings.seaLevel, settings.materialTiling, settings.detailStrength},
@@ -814,7 +846,8 @@ struct Renderer::Impl
         {settings.packedGbuffer ? 1.0f : 0.0f,
          settings.decalOpacity,
          settings.decalIntensity,
-         0.0f},
+         static_cast<float>(static_cast<int>(shadowFilter))},
+      .shadowParams = {shadowBias, 1.0f / 4096.0f, 0.0f, 0.0f},
     };
   }
 
@@ -863,8 +896,7 @@ struct Renderer::Impl
       command.draw(36, 1, 0, 0);
     }
   }
-
-  void recordFrame(
+    void recordFrame(
     vk::CommandBuffer command,
     vk::Image backbuffer,
     vk::ImageView backbuffer_view,
@@ -1011,6 +1043,38 @@ struct Renderer::Impl
           {});
       };
 
+    // === Проход карты теней ===
+    if (shadowFilter != ShadowFilter::Off)
+    {
+      const auto shadowTarget = shadowMap.beginDepthPass(command);
+      bindProgram(terrainShadowPipeline, depthDescriptors.getVkSet());
+      command.bindVertexBuffers(0, {vertexBuffer.get()}, {0});
+      command.bindIndexBuffer(indexBuffer.get(), 0, vk::IndexType::eUint32);
+      command.drawIndexed(indexCount, 1, 0, 0, 0);
+      bindProgram(rockShadowPipeline, rockDepthDescriptors.getVkSet());
+      command.draw(ROCK_VERTICES, ROCK_INSTANCES, 0, 0);
+      etna::set_state(
+        command,
+        shadowMap.depthImage(),
+        vk::PipelineStageFlagBits2::eFragmentShader,
+        vk::AccessFlagBits2::eShaderSampledRead,
+        vk::ImageLayout::eShaderReadOnlyOptimal,
+        vk::ImageAspectFlagBits::eDepth);
+      etna::flush_barriers(command);
+      if (shadowFilter == ShadowFilter::Variance)
+      {
+        shadowMap.filterMoments(command);
+        etna::set_state(
+          command,
+          shadowMap.momentsImage(),
+          vk::PipelineStageFlagBits2::eFragmentShader,
+          vk::AccessFlagBits2::eShaderSampledRead,
+          vk::ImageLayout::eShaderReadOnlyOptimal,
+          vk::ImageAspectFlagBits::eColor);
+        etna::flush_barriers(command);
+      }
+    }
+
     {
       const etna::RenderTargetState depthTargets{
         command,
@@ -1106,6 +1170,8 @@ struct Renderer::Impl
           gbufferMaterial.genBinding(screenSampler.get(), vk::ImageLayout::eShaderReadOnlyOptimal)},
         etna::Binding{
           4, depth.genBinding(screenSampler.get(), vk::ImageLayout::eShaderReadOnlyOptimal)},
+        etna::Binding{5, shadowMap.depthBinding()},
+        etna::Binding{6, shadowMap.momentsBinding()},
       });
     {
       const etna::RenderTargetState finalTargets{
@@ -1157,6 +1223,9 @@ struct Renderer::Impl
   Skybox skybox;
   PostProcess postProcess;
   PostSettings postSettings;
+  ShadowMap shadowMap;
+  ShadowFilter shadowFilter{ShadowFilter::Pcf};
+  float shadowBias{0.001f};
   etna::Buffer uniformBuffer;
   etna::Buffer vertexBuffer;
   etna::Buffer indexBuffer;
@@ -1175,6 +1244,8 @@ struct Renderer::Impl
   etna::GraphicsPipeline terrainDepthPipeline;
   etna::GraphicsPipeline rockPipeline;
   etna::GraphicsPipeline rockDepthPipeline;
+  etna::GraphicsPipeline terrainShadowPipeline;
+  etna::GraphicsPipeline rockShadowPipeline;
   etna::GraphicsPipeline lightingPipeline;
   etna::GraphicsPipeline decalPipeline;
   etna::GraphicsPipeline skyPipeline;

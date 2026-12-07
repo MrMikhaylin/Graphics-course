@@ -9,7 +9,8 @@ add_executable(deferred
   renderer/Renderer.cpp
   renderer/TerrainData.cpp
   renderer/Skybox.cpp
-  renderer/PostProcess.cpp 
+  renderer/PostProcess.cpp
+  renderer/ShadowMap.cpp
 )
 
 target_link_libraries(deferred PRIVATE glfw etna glm::glm wsi gui tinygltf)
@@ -37,6 +38,10 @@ target_add_shaders(deferred
   renderer/shaders/luminance_histogram.comp
   renderer/shaders/auto_exposure.comp
   renderer/shaders/post.frag
+
+  renderer/shaders/moments.frag
+  renderer/shaders/terrain_shadow.vert
+  renderer/shaders/rock_shadow.vert
 )
 
 target_compile_definitions(deferred PRIVATE

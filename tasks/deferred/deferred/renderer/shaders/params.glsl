@@ -1,6 +1,7 @@
 layout(set = 0, binding = 0, std140) uniform Params
 {
     mat4 viewProjection;
+    mat4 lightViewProjection;
     vec4 cameraWorldSize;
     vec4 terrainParams;
     vec4 materialHeights;
@@ -11,6 +12,7 @@ layout(set = 0, binding = 0, std140) uniform Params
     mat4 inverseViewProjection;
     vec4 renderParams;
     vec4 deferredParams;
+    vec4 shadowParams;
 } params;
 
 #ifndef SKY_PASS
