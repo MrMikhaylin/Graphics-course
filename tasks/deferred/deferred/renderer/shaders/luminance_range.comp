@@ -1,0 +1,51 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+#include "analysis.glsl"
+
+layout(local_size_x = 16, local_size_y = 8) in;
+layout(set = 0, binding = 0) uniform sampler2D hdrImage;
+
+shared uint localMin;
+shared uint localMax;
+
+void main()
+{
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    bool inside = all(lessThan(pixel, textureSize(hdrImage, 0)));
+    bool useShared = analysis.sharedMemory != 0;
+    if (useShared)
+    {
+        if (gl_LocalInvocationIndex == 0)
+        {
+            localMin = 0x7f7fffffu;
+            localMax = 0u;
+        }
+        barrier();
+    }
+
+    if (inside)
+    {
+        uint value = floatBitsToUint(luminance(texelFetch(hdrImage, pixel, 0).rgb));
+        if (useShared)
+        {
+            atomicMin(localMin, value);
+            atomicMax(localMax, value);
+        }
+        else
+        {
+            atomicMin(stats.minimum, value);
+            atomicMax(stats.maximum, value);
+        }
+    }
+
+    if (useShared)
+    {
+        barrier();
+        if (gl_LocalInvocationIndex == 0)
+        {
+            atomicMin(stats.minimum, localMin);
+            atomicMax(stats.maximum, localMax);
+        }
+    }
+}

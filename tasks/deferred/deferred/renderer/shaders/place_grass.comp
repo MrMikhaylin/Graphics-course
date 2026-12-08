@@ -1,0 +1,101 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+#define GRASS_PASS
+#include "params.glsl"
+#include "material_weights.glsl"
+#include "blade.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 2) uniform sampler2D placementMask;
+layout(set = 0, binding = 3, std430) writeonly buffer VisibleBlades { Blade blades[]; };
+layout(set = 0, binding = 4, std430) buffer DrawArgs
+{
+    uint indexCount;
+    uint instanceCount;
+    uint firstIndex;
+    int vertexOffset;
+    uint firstInstance;
+} args;
+
+layout(push_constant) uniform Grid
+{
+    vec4 planes[6];
+    int halfGrid;
+    float cellSize;
+    int terrainCells;
+} grid;
+
+uint hash(uint x)
+{
+    x = (x ^ (x >> 16)) * 0x7feb352du;
+    x = (x ^ (x >> 15)) * 0x846ca68bu;
+    return x ^ (x >> 16);
+}
+
+float randomValue(uint seed)
+{
+    return float(hash(seed) >> 8) / 16777216.0;
+}
+
+float terrainSurface(vec2 uv, out float slope)
+{
+    vec2 tile = uv * float(grid.terrainCells);
+    vec2 f = fract(tile);
+    float side = f.x + f.y <= 1.0 ? 1.0 : -1.0;
+    vec2 corner = floor(tile);
+    if (side < 0.0)
+    {
+        corner += 1.0;
+        f = 1.0 - f;
+    }
+    vec2 stepUv = vec2(side / float(grid.terrainCells), 0.0);
+    vec2 origin = corner / float(grid.terrainCells);
+    float h = textureLod(terrainHeight, origin, 0.0).r;
+    vec2 dh = vec2(textureLod(terrainHeight, origin + stepUv, 0.0).r,
+                   textureLod(terrainHeight, origin + stepUv.yx, 0.0).r) - h;
+    slope = length(dh) * params.terrainParams.x * float(grid.terrainCells) / params.cameraWorldSize.w;
+    return h + dot(f, dh);
+}
+
+void main()
+{
+    ivec2 offset = ivec2(gl_GlobalInvocationID.xy) - grid.halfGrid;
+    if (any(greaterThan(offset, ivec2(grid.halfGrid))) || params.grassParams.x <= 0.0)
+        return;
+
+    ivec2 cell = ivec2(floor(params.cameraWorldSize.xz / grid.cellSize)) + offset;
+    uint seed = hash(uint(cell.x)) ^ hash(uint(cell.y) + 0x9e3779b9u);
+    vec2 jitter = vec2(randomValue(seed), randomValue(seed + 1u));
+    vec2 xz = (vec2(cell) + jitter) * grid.cellSize;
+    vec2 uv = xz / params.cameraWorldSize.w + 0.5;
+    if (any(lessThan(uv, vec2(0.0))) || any(greaterThanEqual(uv, vec2(1.0))) ||
+        distance(xz, params.cameraWorldSize.xz) >= params.grassParams.y)
+        return;
+
+    float slope;
+    float height = terrainSurface(uv, slope);
+    vec3 root = vec3(xz.x, height * params.terrainParams.x, xz.y);
+    float bladeHeight = params.grassParams.z * mix(0.52, 1.0, randomValue(seed + 2u));
+    float halfWidth = bladeHeight * mix(0.023, 0.047, randomValue(seed + 3u));
+    for (int i = 0; i < 6; ++i)
+        if (dot(grid.planes[i], vec4(root, 1.0)) < -(bladeHeight + halfWidth))
+            return;
+
+    float coverage = textureLod(placementMask, xz / 10.0, 0.0).r;
+    float biome = materialWeights(height).y * (1.0 - smoothstep(0.72, 1.35, slope));
+    float shoreline = smoothstep(params.terrainParams.y, params.terrainParams.y + 0.025, height);
+    float range = distance(root, params.cameraWorldSize.xyz) / params.grassParams.y;
+    float density = params.grassParams.x * biome * shoreline * smoothstep(0.018, 0.24, coverage) *
+        (1.0 - smoothstep(0.28, 1.0, range));
+    float margin = density - randomValue(seed + 4u);
+    if (margin <= 0.0)
+        return;
+
+    float fade = smoothstep(0.0, 0.06, margin);
+    float angle = randomValue(seed + 5u) * 6.2831853;
+    uint index = atomicAdd(args.instanceCount, 1u);
+    blades[index].rootHeight = vec4(root, bladeHeight * fade);
+    blades[index].directionWidthColor =
+        vec4(cos(angle), sin(angle), halfWidth * fade, randomValue(seed + 6u));
+}

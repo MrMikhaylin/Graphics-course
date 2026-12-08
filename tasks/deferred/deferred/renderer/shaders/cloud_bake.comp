@@ -1,0 +1,76 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+#include "bake.glsl"
+#include "noise.glsl"
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+layout(set = 0, binding = 0, rgba16f) writeonly uniform image2DArray cloudImage;
+
+float cloudDensity(vec3 point)
+{
+    float layer = (point.y - bake.cloudLayer.x) / (bake.cloudLayer.y - bake.cloudLayer.x);
+    float profile = smoothstep(0.0, 0.24, layer) * (1.0 - smoothstep(0.64, 1.0, layer));
+    vec3 noisePoint = point * vec3(1.0, 0.65, 1.0) * bake.cloudLayer.z + vec3(5.1, 1.9, 7.7);
+    float fbm = 0.55 * atmosphericNoise(noisePoint) +
+        0.26 * atmosphericNoise(noisePoint * 2.04) +
+        0.13 * atmosphericNoise(noisePoint * 4.16) +
+        0.06 * atmosphericNoise(noisePoint * 8.49);
+    float threshold = mix(0.83, 0.26, bake.cloudShape.x);
+    return bake.cloudLayer.w * smoothstep(threshold, threshold + 0.21, fbm) * profile;
+}
+
+float sunlightAt(vec3 point)
+{
+    vec3 sun = bake.sunDirectionIntensity.xyz;
+    float distanceToTop = (bake.cloudLayer.y - point.y) / max(sun.y, 0.01);
+    float stepLength = min(distanceToTop, 320.0) / float(bake.steps.y);
+    float opticalDepth = 0.0;
+    for (int i = 0; i < bake.steps.y; ++i)
+        opticalDepth += cloudDensity(point + sun * (float(i) + 0.5) * stepLength) * stepLength;
+    return exp(-opticalDepth);
+}
+
+vec4 marchClouds(vec3 rayDir)
+{
+    const vec3 origin = vec3(0.0, 17.0, 0.0);
+    const float maxDistance = 1450.0;
+    if (rayDir.y <= 0.0 || bake.cloudShape.x <= 0.0 || bake.cloudLayer.w <= 0.0)
+        return vec4(0.0, 0.0, 0.0, 1.0);
+
+    float start = (bake.cloudLayer.x - origin.y) / rayDir.y;
+    float end = min((bake.cloudLayer.y - origin.y) / rayDir.y, maxDistance);
+    if (start >= end)
+        return vec4(0.0, 0.0, 0.0, 1.0);
+
+    float stepLength = (end - start) / float(bake.steps.x);
+    float facingSun = max(dot(rayDir, bake.sunDirectionIntensity.xyz), 0.0);
+    vec3 sun = bake.sunColor.rgb * bake.sunDirectionIntensity.w;
+    vec3 ambient = vec3(0.014, 0.020, 0.029);
+    vec3 scattering = vec3(0.0);
+    float transmission = 1.0;
+    for (int i = 0; i < bake.steps.x; ++i)
+    {
+        float distance = start + (float(i) + 0.5) * stepLength;
+        vec3 point = origin + rayDir * distance;
+        float fade = 1.0 - smoothstep(900.0, maxDistance, distance);
+        float density = cloudDensity(point) * fade;
+        if (density > 0.0001)
+        {
+            float segment = exp(-density * stepLength);
+            vec3 light = ambient + sun * (0.48 + 0.68 * pow(facingSun, 6.0)) * sunlightAt(point);
+            scattering += transmission * (1.0 - segment) * light;
+            transmission *= segment;
+            if (transmission < 0.005)
+                break;
+        }
+    }
+    return vec4(scattering, transmission);
+}
+
+void main()
+{
+    ivec3 pixel = ivec3(gl_GlobalInvocationID);
+    vec3 rayDir = cubeDirection(pixel, imageSize(cloudImage).xy);
+    imageStore(cloudImage, pixel, marchClouds(rayDir));
+}

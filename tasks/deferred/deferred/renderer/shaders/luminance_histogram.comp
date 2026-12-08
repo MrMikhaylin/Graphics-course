@@ -1,0 +1,41 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+#include "analysis.glsl"
+
+layout(local_size_x = 16, local_size_y = 8) in;
+layout(set = 0, binding = 0) uniform sampler2D hdrImage;
+
+shared uint localHistogram[BIN_COUNT];
+
+void main()
+{
+    uint threadIndex = gl_LocalInvocationIndex;
+    bool useShared = analysis.sharedMemory != 0;
+    if (useShared)
+    {
+        if (threadIndex < BIN_COUNT)
+            localHistogram[threadIndex] = 0u;
+        barrier();
+    }
+
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    if (all(lessThan(pixel, textureSize(hdrImage, 0))))
+    {
+        float value = log2(max(luminance(texelFetch(hdrImage, pixel, 0).rgb), LUMINANCE_FLOOR));
+        vec2 range = logLuminanceRange();
+        float normalized = (value - range.x) / max(range.y - range.x, 0.00001);
+        uint bin = min(uint(clamp(normalized, 0.0, 1.0) * float(BIN_COUNT)), BIN_COUNT - 1u);
+        if (useShared)
+            atomicAdd(localHistogram[bin], 1u);
+        else
+            atomicAdd(stats.histogram[bin], 1u);
+    }
+
+    if (useShared)
+    {
+        barrier();
+        if (threadIndex < BIN_COUNT && localHistogram[threadIndex] > 0u)
+            atomicAdd(stats.histogram[threadIndex], localHistogram[threadIndex]);
+    }
+}

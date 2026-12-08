@@ -1,0 +1,27 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+#include "bake.glsl"
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+layout(set = 0, binding = 0, rgba16f) writeonly uniform image2DArray skyImage;
+layout(set = 0, binding = 1) uniform samplerCube cloudCube;
+
+vec3 clearSky(vec3 rayDir)
+{
+    vec3 lightBlue = vec3(0.045, 0.079, 0.116);
+    vec3 darkBlue = vec3(0.003, 0.008, 0.024);
+    float t = clamp(rayDir.y * 0.5 + 0.5, 0.0, 1.0);
+    float theta = acos(clamp(dot(rayDir, bake.sunDirectionIntensity.xyz), -1.0, 1.0));
+    float glow = 30.0 * exp(-theta * theta * 9000.0) + 0.45 * exp(-theta * 42.0);
+    vec3 sun = glow * bake.sunDirectionIntensity.w * bake.sunColor.rgb;
+    return mix(lightBlue, darkBlue, t) + sun;
+}
+
+void main()
+{
+    ivec3 pixel = ivec3(gl_GlobalInvocationID);
+    vec3 rayDir = cubeDirection(pixel, imageSize(skyImage).xy);
+    vec4 clouds = textureLod(cloudCube, rayDir, 0.0);
+    imageStore(skyImage, pixel, vec4(clearSky(rayDir) * clouds.a + clouds.rgb, clouds.a));
+}
