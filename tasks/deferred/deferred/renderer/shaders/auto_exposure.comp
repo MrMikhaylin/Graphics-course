@@ -1,0 +1,29 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+#include "analysis.glsl"
+
+layout(local_size_x = 1) in;
+
+void main()
+{
+    uint total = 0u;
+    for (uint i = 0u; i < BIN_COUNT; ++i)
+        total += stats.histogram[i];
+
+    uint middle = (total + 1u) / 2u;
+    uint cumulative = 0u;
+    uint bin = 0u;
+    for (; bin < BIN_COUNT - 1u; ++bin)
+    {
+        cumulative += stats.histogram[bin];
+        if (cumulative >= middle)
+            break;
+    }
+
+    vec2 range = logLuminanceRange();
+    float median = exp2(mix(range.x, range.y, (float(bin) + 0.5) / float(BIN_COUNT)));
+    float target = clamp(0.012 / median, 0.05, 8.0);
+    float weight = 1.0 - exp(-analysis.deltaTime * 2.0);
+    stats.exposure = exp2(mix(log2(stats.exposure), log2(target), weight));
+}
