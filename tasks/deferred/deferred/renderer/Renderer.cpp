@@ -28,6 +28,7 @@
 #include "Skybox.hpp"
 #include "PostProcess.hpp"
 #include "ShadowMap.hpp"
+#include "Grass.hpp"
 
 namespace landscape
 {
@@ -45,8 +46,6 @@ constexpr const char GRASS_PROGRAM_NAME[] = "terrain_grass";
 constexpr const char WATER_PROGRAM_NAME[] = "terrain_water";
 constexpr const char SHADOW_TERRAIN_PROGRAM_NAME[] = "terrain_shadow";
 constexpr const char SHADOW_ROCK_PROGRAM_NAME[] = "rock_shadow";
-constexpr std::uint32_t GRASS_VERTICES = 24;
-constexpr std::uint32_t GRASS_INSTANCES = 97 * 97 * 8;
 constexpr std::uint32_t ROCK_VERTICES = 20 * 4 * 3;
 constexpr std::uint32_t ROCK_INSTANCES = 10 * 8;
 constexpr vk::Format DEPTH_FORMAT = vk::Format::eD32Sfloat;
@@ -129,6 +128,7 @@ struct Renderer::Impl
     , skybox{}
     , postProcess{transferHelper, *oneShotCommands}
     , shadowMap{}
+    , grass{transferHelper, *oneShotCommands}
     , uniformBuffer{graphicsContext.get().createBuffer(etna::Buffer::CreateInfo{
         .size = sizeof(ShaderParams),
         .bufferUsage =
@@ -150,6 +150,7 @@ struct Renderer::Impl
     createGbuffer();
     createMesh();
     regenerateHeightMap();
+    placementMask = loadPlacementMask("placement.png");
     albedo = loadMaterialArray("albedo", vk::Format::eR8G8B8A8Srgb, 4);
     roughness = loadMaterialArray("roughness", vk::Format::eR8Unorm, 1);
     materialHeight = loadMaterialArray("height", vk::Format::eR8Unorm, 1);
@@ -428,6 +429,37 @@ struct Renderer::Impl
       .imageUsage = vk::ImageUsageFlagBits::eSampled | vk::ImageUsageFlagBits::eTransferDst,
     });
     const auto size = static_cast<std::size_t>(width) * height * 4;
+    transferHelper.uploadImage(
+      *oneShotCommands,
+      image,
+      0,
+      0,
+      std::span<const std::byte>{reinterpret_cast<const std::byte*>(pixels.get()), size});
+    return image;
+  }
+
+    etna::Image loadPlacementMask(const char* filename)
+  {
+    const auto path = std::filesystem::path{TERRAIN_ASSETS_ROOT} / filename;
+    int width;
+    int height;
+    int sourceChannels;
+    const std::unique_ptr<stbi_uc, decltype(&stbi_image_free)> pixels{
+      stbi_load(path.string().c_str(), &width, &height, &sourceChannels, 1),
+      &stbi_image_free,
+    };
+    if (!pixels)
+    {
+      throw std::runtime_error{"Cannot load placement mask: " + path.string()};
+    }
+    auto image = graphicsContext.get().createImage(etna::Image::CreateInfo{
+      .extent =
+        vk::Extent3D{static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height), 1},
+      .name = filename,
+      .format = vk::Format::eR8Unorm,
+      .imageUsage = vk::ImageUsageFlagBits::eSampled | vk::ImageUsageFlagBits::eTransferDst,
+    });
+    const auto size = static_cast<std::size_t>(width) * height;
     transferHelper.uploadImage(
       *oneShotCommands,
       image,
@@ -848,6 +880,7 @@ struct Renderer::Impl
          settings.decalIntensity,
          static_cast<float>(static_cast<int>(shadowFilter))},
       .shadowParams = {shadowBias, 1.0f / 4096.0f, 0.0f, 0.0f},
+      .grassParams = {settings.grassDensity, settings.grassRadius, settings.bladeHeight, 0.0f},
     };
   }
 
@@ -1021,6 +1054,7 @@ struct Renderer::Impl
         etna::Binding{0, uniformBuffer.genBinding()},
         etna::Binding{
           1, heightMap.genBinding(heightSampler.get(), vk::ImageLayout::eShaderReadOnlyOptimal)},
+        etna::Binding{2, grass.instanceBinding()},
       });
     const auto waterProgram = etna::get_shader_program(WATER_PROGRAM_NAME);
     const auto waterDescriptors = etna::create_descriptor_set(
@@ -1194,8 +1228,16 @@ struct Renderer::Impl
       };
       bindProgram(waterPipeline, waterDescriptors.getVkSet());
       command.draw(6, 1, 0, 0);
+
+      grass.generate(
+        command,
+        uniformBuffer,
+        heightMap.genBinding(heightSampler.get(), vk::ImageLayout::eShaderReadOnlyOptimal),
+        placementMask.genBinding(heightSampler.get(), vk::ImageLayout::eShaderReadOnlyOptimal),
+        params.viewProjection,
+        Grass::MAX_RADIUS);
       bindProgram(grassPipeline, grassDescriptors.getVkSet());
-      command.draw(GRASS_VERTICES, GRASS_INSTANCES, 0, 0);
+      grass.draw(command);
     }
     postProcess.analyze(command, postSettings, static_cast<float>(1.0f / 60.0f));
     postProcess.draw(command, backbuffer, backbuffer_view, postSettings);
@@ -1226,10 +1268,12 @@ struct Renderer::Impl
   ShadowMap shadowMap;
   ShadowFilter shadowFilter{ShadowFilter::Pcf};
   float shadowBias{0.001f};
+  Grass grass;
   etna::Buffer uniformBuffer;
   etna::Buffer vertexBuffer;
   etna::Buffer indexBuffer;
   etna::Image heightMap;
+  etna::Image placementMask;
   etna::Image albedo;
   etna::Image roughness;
   etna::Image materialHeight;

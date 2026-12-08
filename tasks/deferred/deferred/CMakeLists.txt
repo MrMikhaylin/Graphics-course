@@ -11,6 +11,7 @@ add_executable(deferred
   renderer/Skybox.cpp
   renderer/PostProcess.cpp
   renderer/ShadowMap.cpp
+  renderer/Grass.cpp
 )
 
 target_link_libraries(deferred PRIVATE glfw etna glm::glm wsi gui tinygltf)
@@ -42,6 +43,8 @@ target_add_shaders(deferred
   renderer/shaders/moments.frag
   renderer/shaders/terrain_shadow.vert
   renderer/shaders/rock_shadow.vert
+
+  renderer/shaders/place_grass.comp
 )
 
 target_compile_definitions(deferred PRIVATE

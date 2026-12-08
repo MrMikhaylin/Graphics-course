@@ -13,6 +13,7 @@ layout(set = 0, binding = 0, std140) uniform Params
     vec4 renderParams;
     vec4 deferredParams;
     vec4 shadowParams;
+    vec4 grassParams;
 } params;
 
 #ifndef SKY_PASS

@@ -32,6 +32,8 @@ struct Settings
   float materialTiling{72.0f};
   float detailStrength{0.55f};
   float grassDensity{1.0f};
+  float grassRadius{40.0f};
+  float bladeHeight{0.35f};
   float sandHeight{0.17f};
   float grassHeight{0.58f};
   float snowHeight{0.76f};
@@ -66,8 +68,9 @@ struct alignas(16) ShaderParams
   glm::vec4 renderParams;
   glm::vec4 deferredParams;
   glm::vec4 shadowParams;
+  glm::vec4 grassParams;   // grassDensity, grassRadius, bladeHeight, 0
 };
 
-static_assert(sizeof(ShaderParams) == 352);
+static_assert(sizeof(ShaderParams) == 368);
 
 } // namespace landscape
